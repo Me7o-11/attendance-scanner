@@ -360,7 +360,7 @@
           Take a photo
         </button>
       </div>
-      <input type="file" id="photoInput" accept="image/*" capture="environment" hidden>
+      <input type="file" id="photoInput" accept="image/*" capture="user" hidden>
       <p class="scan-status" id="status">Hold the QR code inside the box.</p>
       <div class="diag" id="diag" hidden></div>
     </section>
@@ -480,7 +480,13 @@
       el.placeholder.textContent = 'Starting camera...';
       if (!scanner) scanner = new Html5Qrcode('reader', { verbose: false });
       try {
-        await scanner.start(cameraConfig || { facingMode: 'environment' }, scanConfig, onDecoded, function () { /* per-frame miss */ });
+        // Front camera by default; fall back to any camera if the device has no front one.
+        try {
+          await scanner.start(cameraConfig || { facingMode: { exact: 'user' } }, scanConfig, onDecoded, function () { /* per-frame miss */ });
+        } catch (firstErr) {
+          if (cameraConfig) throw firstErr;
+          await scanner.start({ facingMode: 'user' }, scanConfig, onDecoded, function () { /* per-frame miss */ });
+        }
         running = true;
         el.placeholder.hidden = true;
         el.status.textContent = 'Hold the QR code inside the box.';
@@ -506,9 +512,9 @@
         cameras = [];
       }
       if (cameras.length > 1) {
-        // Remember which one is the rear camera so switching starts from the right place.
-        const rear = cameras.findIndex(function (c) { return /back|rear|environment/i.test(c.label || ''); });
-        cameraIndex = rear >= 0 ? rear : cameras.length - 1;
+        // Remember which one is the front camera so switching starts from the right place.
+        const front = cameras.findIndex(function (c) { return /front|user|facing front/i.test(c.label || ''); });
+        cameraIndex = front >= 0 ? front : 0;
         el.switchBtn.hidden = false;
       }
     }
