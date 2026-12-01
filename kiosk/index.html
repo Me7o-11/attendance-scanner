@@ -385,6 +385,17 @@
 
     #fileReader { position: absolute; left: -10000px; top: 0; width: 300px; height: 300px; }
 
+    /* Offline mode */
+    .chip.offline::before, .chip.pending::before { content: ''; width: 8px; height: 8px; border-radius: 50%; }
+    .chip.offline { color: #B25000; }
+    .chip.offline::before { background: var(--orange); box-shadow: 0 0 0 3px rgba(255, 149, 0, 0.25); }
+    .chip.pending::before { background: var(--blue); box-shadow: 0 0 0 3px rgba(0, 122, 255, 0.22); }
+    .a-queued { background: #8E8E93; }
+    .viewer .result.queued { background: linear-gradient(135deg, #FFE7C2 0%, #FFFFFF 100%); }
+    .sync-note { margin: 0; }
+    .sync-note.problem { background: rgba(255, 59, 48, 0.16); }
+    html.dark .chip.offline { color: #FFB340; }
+    html.dark .viewer .result.queued { background: linear-gradient(135deg, #4A3410 0%, #23232F 100%); }
 
     /* ===== Dark mode (html.dark is set by the theme script in <head>) ===== */
     .icon-sun { display: none; }
@@ -457,7 +468,7 @@
         </span>
         <span class="brand">Attendance</span>
         <span class="spacer"></span>
-        <span class="chip live">Live</span>
+        <span class="chip live" id="netChip" role="status" aria-live="polite">Live</span>
         <button class="tile" id="themeBtn" type="button" aria-label="Switch light or dark mode" onclick="toggleTheme()">
           <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>
           <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
@@ -480,6 +491,7 @@
         <span>This tablet isn't connected to the attendance sheet yet.</span>
         <button class="btn dark small" id="setupBtn" type="button">Set up</button>
       </div>
+      <div class="notice sync-note" id="syncNote" role="status" hidden></div>
   
       <div class="kgrid">
         <section class="cam-card">
@@ -614,7 +626,9 @@
         cfgFacing: document.getElementById('cfgFacing'),
         cfgStatus: document.getElementById('cfgStatus'),
         cfgSave: document.getElementById('cfgSave'),
-        cfgClose: document.getElementById('cfgClose')
+        cfgClose: document.getElementById('cfgClose'),
+        netChip: document.getElementById('netChip'),
+        syncNote: document.getElementById('syncNote')
       };
   
       // Shared ID parser (same rules as the server).
@@ -637,6 +651,7 @@
       // Follow the server's TIMEZONE setting (Config tab) once connected.
       function setClockZone(zone) {
         try {
+          if (typeof clockZone !== 'undefined') clockZone = zone;
           timeFmt = new Intl.DateTimeFormat('en-US', { timeZone: zone, hour: 'numeric', minute: '2-digit', second: '2-digit', hour12: true });
           dateFmt = new Intl.DateTimeFormat('en-US', { timeZone: zone, weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
           tick();
@@ -685,6 +700,7 @@
       function soundRead() { tone(1046, 0.08, 'sine', 0.15, 0); }
       function soundSuccess() { tone(880, 0.12, 'sine', 0.3, 0); tone(1320, 0.14, 'sine', 0.25, 0.13); vibrate(100); }
       function soundInfo() { tone(523, 0.22, 'sine', 0.09, 0); }
+      function soundQueued() { tone(660, 0.12, 'sine', 0.22, 0); tone(660, 0.12, 'sine', 0.22, 0.16); vibrate(100); }
       function soundError() { tone(220, 0.18, 'square', 0.12, 0); tone(165, 0.3, 'square', 0.12, 0.2); vibrate([80, 60, 80]); }
   
       let wakeLock = null;
@@ -699,12 +715,12 @@
       // ---------------------------------------------------------------
       // Server calls (Apps Script web app doPost)
       // ---------------------------------------------------------------
-      async function callApi(payload, override) {
+      async function callApi(payload, override, timeoutMs) {
         const api = override ? override.api : cfg.api;
         const key = override ? override.key : cfg.key;
         if (!api || !key) throw new Error('This tablet is not set up yet. Tap the gear icon to add the web app link and passcode.');
         const controller = new AbortController();
-        const timer = setTimeout(function () { controller.abort(); }, REQUEST_TIMEOUT_MS);
+        const timer = setTimeout(function () { controller.abort(); }, timeoutMs || REQUEST_TIMEOUT_MS);
         try {
           const res = await fetch(api, {
             method: 'POST',
@@ -720,11 +736,174 @@
             throw new Error('Google sent an unexpected reply. Check the web app link, and that the deployment access is "Anyone".');
           }
         } catch (e) {
-          if (e.name === 'AbortError') throw new Error('The server took too long to answer. Please scan again.');
-          if (e instanceof TypeError) throw new Error('Can\'t reach the attendance server. Check the Wi-Fi, the web app link, and that the deployment access is "Anyone".');
-          throw e;
+          // e.offline marks "no connection" errors, so a scan can be saved on the tablet instead.
+          let err = e;
+          if (e.name === 'AbortError') {
+            err = new Error('The server took too long to answer. Please scan again.');
+            err.offline = true;
+          } else if (e instanceof TypeError) {
+            err = new Error('Can\'t reach the attendance server. Check the Wi-Fi, the web app link, and that the deployment access is "Anyone".');
+            err.offline = true;
+          }
+          throw err;
         } finally {
           clearTimeout(timer);
+        }
+      }
+
+      // ---------------------------------------------------------------
+      // Offline mode: scans are saved on this tablet and sent later
+      // ---------------------------------------------------------------
+      const QUEUE_KEY = 'att.queue';
+      const SYNC_BATCH = 10;
+      let clockOffset = Number(store('att.clockOffset')) || 0;      // server clock minus tablet clock (ms)
+      const savedMin = store('att.minMinutes');
+      let minMinutes = savedMin === '' ? 3 : Number(savedMin);
+      let employeeNames = {};
+      try { employeeNames = JSON.parse(store('att.employees') || '{}') || {}; } catch (e) { employeeNames = {}; }
+      let clockZone = TIMEZONE;
+      let lastNetFail = false;
+      let syncing = false;
+      let syncNoteTimer = null;
+
+      function loadQueue() {
+        try { return JSON.parse(localStorage.getItem(QUEUE_KEY) || '[]') || []; } catch (e) { return []; }
+      }
+      function saveQueue(q) { localStorage.setItem(QUEUE_KEY, JSON.stringify(q)); }  // throws if storage is blocked
+      function serverNow() { return Date.now() + clockOffset; }
+      function fmtTime(epochMs) {
+        try {
+          return new Intl.DateTimeFormat('en-US', { timeZone: clockZone, hour: 'numeric', minute: '2-digit' }).format(new Date(epochMs));
+        } catch (e) { return new Date(epochMs).toLocaleTimeString(); }
+      }
+      function newLocalId() {
+        const b = new Uint8Array(12);
+        crypto.getRandomValues(b);
+        return Array.from(b, function (x) { return x.toString(16).padStart(2, '0'); }).join('');
+      }
+
+      /** Saves a scan on the tablet while offline. Returns a result for the result card. */
+      function queueScan(id) {
+        const knowList = Object.keys(employeeNames).length > 0;
+        if (knowList && !employeeNames[id]) {
+          return { result: 'error', message: 'ID # ' + id + ' was not found (checked against the employee list saved on this tablet).' };
+        }
+        const at = serverNow();
+        const q = loadQueue();
+        const prev = q.filter(function (s) { return s.id === id; }).sort(function (a, b) { return b.at - a.at; })[0];
+        if (prev && minMinutes > 0 && at - prev.at < minMinutes * 60000) {
+          return { result: 'already_recorded', message: 'Already saved: ' + (employeeNames[id] || 'ID # ' + id) + ' at ' + fmtTime(prev.at) +
+            '. It will be recorded when the internet is back.' };
+        }
+        q.push({ localId: newLocalId(), id: id, at: at, deviceAt: Date.now() });
+        try { saveQueue(q); } catch (e) {
+          return { result: 'error', message: 'No internet, and this tablet could not save the scan. Please tell a supervisor.' };
+        }
+        updateNetChip();
+        return { result: 'queued', id: id, name: employeeNames[id] || ('ID # ' + id), time: fmtTime(at) };
+      }
+
+      function updateNetChip() {
+        const n = loadQueue().length;
+        const offline = navigator.onLine === false || lastNetFail;
+        el.netChip.className = 'chip ' + (offline ? 'offline' : n ? 'pending' : 'live');
+        el.netChip.textContent = offline
+          ? (n ? 'Offline · ' + n + ' saved' : 'Offline')
+          : (syncing ? 'Sending ' + n + '...' : n ? n + ' to send' : 'Live');
+      }
+
+      function showSyncNote(text, isProblem) {
+        clearTimeout(syncNoteTimer);
+        el.syncNote.textContent = text;
+        el.syncNote.classList.toggle('problem', !!isProblem);
+        el.syncNote.hidden = false;
+        syncNoteTimer = setTimeout(function () { el.syncNote.hidden = true; }, isProblem ? 30000 : 8000);
+      }
+
+      /** Sends saved scans to the server, oldest first, a few at a time. */
+      async function flushQueue() {
+        if (syncing || !cfg.api || !cfg.key) return;
+        if (!loadQueue().length || navigator.onLine === false) { updateNetChip(); return; }
+        syncing = true;
+        updateNetChip();
+        let sent = 0;
+        const problems = [];
+        try {
+          for (;;) {
+            const q = loadQueue();
+            if (!q.length) break;
+            const batch = q.slice().sort(function (a, b) { return a.at - b.at; }).slice(0, SYNC_BATCH);
+            const res = await callApi({
+              action: 'sync',
+              scans: batch.map(function (s) { return { localId: s.localId, id: s.id, at: s.at }; })
+            }, null, 120000);
+            if (!res || res.result !== 'ok' || !Array.isArray(res.results)) {
+              if (res && res.message) problems.push(res.message);
+              break;
+            }
+            lastNetFail = false;
+            const done = {};
+            let retryLater = false;
+            res.results.forEach(function (r) {
+              if (r.retry) { retryLater = true; return; }
+              done[r.localId] = true;
+              if (r.result === 'error') problems.push((employeeNames[r.id] || 'ID # ' + r.id) + ': ' + r.message);
+              else if (r.result === 'logged') sent++;
+            });
+            saveQueue(loadQueue().filter(function (s) { return !done[s.localId]; }));
+            if (retryLater || !Object.keys(done).length) break;
+          }
+        } catch (e) {
+          if (e.offline) lastNetFail = true;   // still offline: try again later
+        } finally {
+          syncing = false;
+          updateNetChip();
+        }
+        if (problems.length) {
+          showSyncNote((sent ? 'Recorded ' + sent + ' saved scan' + (sent === 1 ? '' : 's') + '. ' : '') +
+            problems.length + ' saved scan' + (problems.length === 1 ? ' was' : 's were') + ' not recorded: ' + problems.slice(0, 3).join(' · ') +
+            (problems.length > 3 ? ' ...' : ''), true);
+        } else if (sent) {
+          showSyncNote('Back online: recorded ' + sent + ' saved scan' + (sent === 1 ? '' : 's') + '.', false);
+        }
+      }
+
+      /** Checks the connection, corrects the clock, refreshes the saved employee list, sends saved scans. */
+      async function refreshFromServer(showErrors) {
+        if (!cfg.api || !cfg.key) return;
+        try {
+          const t0 = Date.now();
+          const res = await callApi({ action: 'ping' });
+          const t1 = Date.now();
+          if (!res || res.result !== 'ok') {
+            if (res && showErrors) showResult(res);
+            return;
+          }
+          lastNetFail = false;
+          applyServerOptions(res);
+          if (typeof res.serverEpoch === 'number') {
+            clockOffset = Math.round(res.serverEpoch - (t0 + t1) / 2);
+            store('att.clockOffset', String(clockOffset));
+          }
+          if (typeof res.minMinutes === 'number') {
+            minMinutes = res.minMinutes;
+            store('att.minMinutes', String(minMinutes));
+          }
+          try {
+            const emp = await callApi({ action: 'employees' });
+            if (emp && emp.result === 'ok' && Array.isArray(emp.employees)) {
+              const names = {};
+              emp.employees.forEach(function (e) { names[e.id] = e.name; });
+              employeeNames = names;
+              store('att.employees', JSON.stringify(names));
+            }
+          } catch (e) { /* keep the previous list */ }
+          flushQueue();
+        } catch (e) {
+          if (e.offline) lastNetFail = true;
+          else if (showErrors) showResult({ result: 'error', message: e.message || String(e) });
+        } finally {
+          updateNetChip();
         }
       }
   
@@ -759,10 +938,22 @@
         setBusy(true);
         showLoading();
         let res;
-        try {
-          res = await callApi({ action: 'record', id: id, overrideAction: overrideAction || null });
-        } catch (e) {
-          res = { result: 'error', message: e.message || String(e) };
+        if (!overrideAction && navigator.onLine === false) {
+          res = queueScan(id);                       // no network at all: save on the tablet
+        } else {
+          try {
+            res = await callApi({ action: 'record', id: id, overrideAction: overrideAction || null });
+            lastNetFail = false;
+            if (loadQueue().length) flushQueue();    // connection is back: send saved scans too
+          } catch (e) {
+            if (e.offline && !overrideAction) {
+              lastNetFail = true;
+              res = queueScan(id);                   // server unreachable: save on the tablet
+            } else {
+              res = { result: 'error', message: e.message || String(e) };
+            }
+          }
+          updateNetChip();
         }
         setBusy(false);
         el.input.value = '';
@@ -774,6 +965,11 @@
         if (res.result === 'logged') {
           soundSuccess();
           recent.unshift({ name: res.name, action: res.action, time: res.time, status: res.status });
+          if (recent.length > 5) recent.length = 5;
+          renderRecent();
+        } else if (res.result === 'queued') {
+          soundQueued();
+          recent.unshift({ name: res.name, action: 'Saved offline', time: res.time, status: '' });
           if (recent.length > 5) recent.length = 5;
           renderRecent();
         } else if (res.result === 'already_recorded') {
@@ -795,7 +991,7 @@
       // Result card (shown over the camera)
       // ---------------------------------------------------------------
       function actionClass(action) {
-        return { 'Shift In': 'a-shift-in', 'Break Out': 'a-break-out', 'Return In': 'a-return-in', 'Shift Out': 'a-shift-out' }[action] || 'a-return-in';
+        return { 'Shift In': 'a-shift-in', 'Break Out': 'a-break-out', 'Return In': 'a-return-in', 'Shift Out': 'a-shift-out', 'Saved offline': 'a-queued' }[action] || 'a-return-in';
       }
       function showLoading() {
         clearTimeout(hideTimer);
@@ -806,10 +1002,14 @@
       function showResult(res) {
         clearTimeout(hideTimer);
         el.result.hidden = false;
-        const kind = res.result === 'logged' ? 'ok' : res.result === 'already_recorded' ? 'info' : 'error';
+        const kind = res.result === 'logged' ? 'ok' : res.result === 'already_recorded' ? 'info' : res.result === 'queued' ? 'queued' : 'error';
         el.result.className = 'result ' + kind;
         const parts = [];
-        if (kind === 'ok') {
+        if (kind === 'queued') {
+          parts.push(make('div', 'title', 'Saved offline'));
+          parts.push(make('div', 'name', res.name));
+          parts.push(make('div', 'msg', 'Scanned at ' + res.time + '. No internet right now: this scan will be recorded automatically when the connection is back.'));
+        } else if (kind === 'ok') {
           parts.push(make('div', 'title', 'Success'));
           parts.push(make('div', 'name', res.name));
           const line = make('div', 'line');
@@ -1043,6 +1243,7 @@
           el.cfgStatus.textContent = 'Connected. Server time: ' + res.serverTime + '.';
           applyServerOptions(res);
           el.setupBanner.hidden = true;
+          refreshFromServer(false);   // clock correction, employee list for offline mode, send saved scans
           if (facingChanged) {
             cameras = [];
             cameraIndex = -1;
@@ -1079,17 +1280,20 @@
       (async function init() {
         keepAwake();
         startCamera(null);
+        // Keep a copy of this page on the tablet so it opens without internet.
+        if ('serviceWorker' in navigator && location.protocol === 'https:') {
+          navigator.serviceWorker.register('sw.js').catch(function () { /* offline copy unavailable */ });
+        }
+        updateNetChip();
+        window.addEventListener('online', function () { lastNetFail = false; refreshFromServer(false); });
+        window.addEventListener('offline', updateNetChip);
+        setInterval(flushQueue, 30 * 1000);                          // send saved scans every 30 s
+        setInterval(function () { refreshFromServer(false); }, 10 * 60 * 1000);  // clock + employee list
         if (!cfg.api || !cfg.key) {
           el.setupBanner.hidden = false;
           return;
         }
-        try {
-          const res = await callApi({ action: 'ping' });
-          if (res && res.result === 'ok') applyServerOptions(res);
-          else if (res) showResult(res);
-        } catch (e) {
-          showResult({ result: 'error', message: e.message || String(e) });
-        }
+        refreshFromServer(true);
       })();
     </script>
   </body>
