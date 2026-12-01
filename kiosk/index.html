@@ -500,7 +500,8 @@
         </section>
   
         <div class="side">
-          <section>
+          <!-- Typing the ID # is turned off: attendance is recorded by QR scan only. -->
+          <section hidden>
             <h2 class="section">No badge? Type your ID #</h2>
             <form id="scanForm" class="entry" autocomplete="off" novalidate>
               <label class="field" for="idInput">
@@ -875,9 +876,16 @@
         el.placeholder.hidden = false;
         el.placeholder.textContent = 'Starting camera...';
         if (!scanner) scanner = new Html5Qrcode('reader', { verbose: false });
-        const target = source || { facingMode: cfg.facing };
+        // Insist on the chosen camera (front by default); some tablets ignore a plain preference.
+        const target = source || { facingMode: { exact: cfg.facing } };
         try {
-          await scanner.start(target, scanConfig, onDecoded, function () { /* no code in this frame */ });
+          try {
+            await scanner.start(target, scanConfig, onDecoded, function () { /* no code in this frame */ });
+          } catch (firstErr) {
+            if (source) throw firstErr;
+            // No camera facing that way on this device: use whichever camera it has.
+            await scanner.start({ facingMode: cfg.facing }, scanConfig, onDecoded, function () { /* no code in this frame */ });
+          }
           running = true;
           el.placeholder.hidden = true;
           const label = source && cameras[cameraIndex] ? cameras[cameraIndex].label || '' : '';
@@ -975,7 +983,7 @@
       async function showCameraFailure(err) {
         const name = errorName(err);
         el.placeholder.hidden = false;
-        el.placeholder.textContent = 'Camera not available. Type your ID # instead.';
+        el.placeholder.textContent = 'Camera not available. Please call a supervisor.';
         const title = make('b', '', name + ': ' + (HINTS[name] || 'The camera could not start.'));
         const code = make('code', '', await cameraCheck());
         el.diag.replaceChildren(title, code);
