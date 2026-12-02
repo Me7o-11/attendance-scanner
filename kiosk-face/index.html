@@ -835,7 +835,8 @@
         if (!samples || !samples.length) return { result: 'not_enrolled' };
         if (typeof FaceKit === 'undefined') return { result: 'unavailable' };
         const name = employeeNames[id] || ('ID # ' + id);
-        if (!FaceKit.isReady()) {
+        // (an older face.js has no isReady: then just wait for load(), which resolves at once if loaded)
+        if (!(typeof FaceKit.isReady === 'function' && FaceKit.isReady())) {
           showFacePrompt(name, 'Getting the face check ready...');
           try { await withTimeout(FaceKit.load(), 20000); } catch (e) { return { result: 'unavailable' }; }
         }
@@ -1054,7 +1055,23 @@
         document.querySelectorAll('.override-grid .btn').forEach(function (b) { b.disabled = state; });
       }
   
+      /**
+       * Safety net: whatever goes wrong during a scan, the kiosk is never left "busy"
+       * (a busy kiosk ignores every badge). It shows an error and is ready again.
+       */
       async function submitId(raw, overrideAction, fromCamera) {
+        try {
+          await submitIdSteps(raw, overrideAction, fromCamera);
+        } catch (err) {
+          try { console.error('Scan failed', err); } catch (e) { /* ignore */ }
+          setBusy(false);
+          lastCode = { id: '', t: 0 };
+          showResult({ result: 'error', message: 'Something went wrong. Please scan your badge again.' });
+          soundError();
+        }
+      }
+
+      async function submitIdSteps(raw, overrideAction, fromCamera) {
         if (busy) return;
         const id = parseId(raw);
         if (!id) {
