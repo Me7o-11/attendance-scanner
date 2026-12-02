@@ -9,7 +9,9 @@
 
   const LIB_URL = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.13/dist/face-api.js';
   const MODEL_URL = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.13/model';
+  const DEFAULT_INPUT = 224;   // detector input size: fast, and enough for a face close to the tablet
   let loading = null;
+  let ready = false;
 
   function loadScript(src) {
     return new Promise(function (resolve, reject) {
@@ -22,26 +24,39 @@
     });
   }
 
-  /** Loads the library and the three models once, then warms them up so the first check is quick. */
+  /**
+   * Loads the library and the three models once (in parallel), then warms up each
+   * model at the sizes used for real checks. The graphics chip prepares itself on
+   * first use of each size, so doing it here keeps the first badge scan fast.
+   */
   function load() {
     if (!loading) {
       loading = (async function () {
         if (typeof window.faceapi === 'undefined') await loadScript(LIB_URL);
-        await faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL);
-        await faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL);
-        await faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL);
+        await Promise.all([
+          faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
+          faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
+          faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL)
+        ]);
         try {
-          const c = document.createElement('canvas');
-          c.width = 150;
-          c.height = 150;
-          await faceapi.detectAllFaces(c, new faceapi.TinyFaceDetectorOptions({ inputSize: 160 }));
-          await faceapi.computeFaceDescriptor(c);
+          const frame = document.createElement('canvas');   // like a camera frame
+          frame.width = 640;
+          frame.height = 480;
+          await faceapi.detectAllFaces(frame, new faceapi.TinyFaceDetectorOptions({ inputSize: DEFAULT_INPUT }));
+          const crop = document.createElement('canvas');    // like a face crop
+          crop.width = 150;
+          crop.height = 150;
+          await faceapi.detectFaceLandmarks(crop);
+          await faceapi.computeFaceDescriptor(crop);
         } catch (e) { /* warm-up is optional */ }
+        ready = true;
         return true;
       })().catch(function (e) { loading = null; throw e; });
     }
     return loading;
   }
+
+  function isReady() { return ready; }
 
   /**
    * Finds faces in a video, image or canvas.
@@ -50,7 +65,7 @@
    */
   async function detect(source, inputSize) {
     const found = await faceapi
-      .detectAllFaces(source, new faceapi.TinyFaceDetectorOptions({ inputSize: inputSize || 320, scoreThreshold: 0.5 }))
+      .detectAllFaces(source, new faceapi.TinyFaceDetectorOptions({ inputSize: inputSize || DEFAULT_INPUT, scoreThreshold: 0.5 }))
       .withFaceLandmarks()
       .withFaceDescriptors();
     return found
@@ -90,5 +105,5 @@
     return (ear(36) + ear(42)) / 2;
   }
 
-  window.FaceKit = { load: load, detect: detect, distance: distance, bestDistance: bestDistance, eyeOpenness: eyeOpenness };
+  window.FaceKit = { load: load, isReady: isReady, detect: detect, distance: distance, bestDistance: bestDistance, eyeOpenness: eyeOpenness };
 })();
