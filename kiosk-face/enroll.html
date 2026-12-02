@@ -1,0 +1,694 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <script>
+    // Theme: follows the device's dark-mode setting until someone taps the moon/sun button.
+    (function () {
+      var pref = '';
+      try { pref = localStorage.getItem('att.theme') || ''; } catch (e) { pref = ''; }
+      var mq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+      function apply() {
+        var dark = pref ? pref === 'dark' : !!(mq && mq.matches);
+        document.documentElement.classList.toggle('dark', dark);
+        var meta = document.querySelector('meta[name="theme-color"]');
+        if (meta) meta.setAttribute('content', dark ? '#0B0B18' : '#DCE6FF');
+      }
+      apply();
+      if (mq && mq.addEventListener) mq.addEventListener('change', function () { if (!pref) apply(); });
+      document.addEventListener('DOMContentLoaded', apply);
+      window.toggleTheme = function () {
+        pref = document.documentElement.classList.contains('dark') ? 'light' : 'dark';
+        try { localStorage.setItem('att.theme', pref); } catch (e) { /* not saved */ }
+        apply();
+      };
+    })();
+  </script>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#DCE6FF">
+  <title>Face Enrollment</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800;900&display=swap" rel="stylesheet">
+  <script src="face.js"></script>
+  <style>
+    /* ===== iPhone-style "Liquid Glass" theme ===== */
+    :root {
+      --label: #1C1C1E;
+      --label-2: rgba(60, 60, 67, 0.72);
+      --label-3: rgba(60, 60, 67, 0.5);
+      --blue: #007AFF;
+      --green: #34C759;
+      --orange: #FF9500;
+      --red: #FF3B30;
+      --purple: #AF52DE;
+      --pink: #FF2D55;
+      --teal: #30B0C7;
+      --glass: rgba(255, 255, 255, 0.52);
+      --glass-strong: rgba(255, 255, 255, 0.72);
+      --glass-edge: rgba(255, 255, 255, 0.75);
+      --hairline: rgba(60, 60, 67, 0.14);
+      --blur: blur(28px) saturate(180%);
+      --lift: 0 1px 0 rgba(255, 255, 255, 0.8) inset, 0 12px 32px rgba(31, 38, 89, 0.14), 0 2px 6px rgba(31, 38, 89, 0.06);
+      --lift-sm: 0 1px 0 rgba(255, 255, 255, 0.8) inset, 0 6px 16px rgba(31, 38, 89, 0.12);
+      --radius: 26px;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', 'Inter', system-ui, 'Segoe UI', Roboto, Arial, sans-serif;
+      color: var(--label);
+      min-height: 100vh;
+      -webkit-font-smoothing: antialiased;
+      -webkit-tap-highlight-color: transparent;
+      /* Wallpaper: soft mesh gradient */
+      background-color: #DCE6FF;
+      background-image:
+        radial-gradient(60% 50% at 12% 10%, #7FB4FF 0%, rgba(127, 180, 255, 0) 70%),
+        radial-gradient(55% 45% at 92% 12%, #C9A2FF 0%, rgba(201, 162, 255, 0) 70%),
+        radial-gradient(60% 55% at 88% 92%, #FFA3C8 0%, rgba(255, 163, 200, 0) 70%),
+        radial-gradient(55% 50% at 8% 92%, #FFD39A 0%, rgba(255, 211, 154, 0) 70%),
+        linear-gradient(160deg, #E4ECFF 0%, #F1E8FF 50%, #FFEFF3 100%);
+      background-attachment: fixed;
+    }
+    [hidden] { display: none !important; }
+    .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+    /* Glass material */
+    .app, .tile, .chip, .field, .notice, .result, #recent li, details.supervisor, .btn {
+      -webkit-backdrop-filter: var(--blur);
+      backdrop-filter: var(--blur);
+    }
+    @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+      :root { --glass: rgba(255, 255, 255, 0.86); --glass-strong: rgba(255, 255, 255, 0.94); }
+    }
+
+    /* App sheet */
+    .app {
+      width: calc(100% - 24px);
+      max-width: 720px;
+      margin: 16px auto 12px;
+      background: var(--glass);
+      border: 1px solid var(--glass-edge);
+      border-radius: 34px;
+      box-shadow: var(--lift);
+      padding: 18px 20px 24px;
+    }
+    @media (max-width: 480px) {
+      .app { width: calc(100% - 16px); margin: 8px auto; padding: 14px 16px 20px; border-radius: 30px; }
+    }
+
+    /* Toolbar */
+    .toolbar { display: flex; align-items: center; gap: 10px; }
+    .toolbar .spacer { flex: 1; }
+    .tile {
+      width: 44px; height: 44px; flex: 0 0 auto;
+      display: inline-flex; align-items: center; justify-content: center;
+      background: var(--glass-strong); border: 1px solid var(--glass-edge); border-radius: 14px;
+      box-shadow: var(--lift-sm); color: var(--blue);
+    }
+    .tile svg { width: 22px; height: 22px; }
+    button.tile { cursor: pointer; padding: 0; font: inherit; }
+    button.tile:active { transform: scale(0.94); }
+    .brand { font-weight: 700; font-size: 17px; letter-spacing: -0.2px; }
+    .chip {
+      display: inline-flex; align-items: center; gap: 6px;
+      background: var(--glass-strong); border: 1px solid var(--glass-edge); border-radius: 999px;
+      padding: 5px 11px; font-size: 12px; font-weight: 600; color: var(--label-2); box-shadow: var(--lift-sm);
+    }
+    .chip.live::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 3px rgba(52, 199, 89, 0.22); }
+
+    /* Lock-screen style clock */
+    .hero { margin: 20px 0 4px; text-align: center; }
+    .clock {
+      display: block; font-size: clamp(56px, 15vw, 104px); font-weight: 700; letter-spacing: -3px; line-height: 0.95;
+      font-variant-numeric: tabular-nums;
+      background: linear-gradient(180deg, #1C1C1E 0%, #3A3A6A 100%);
+      -webkit-background-clip: text; background-clip: text; color: transparent;
+    }
+    .date { display: block; margin-top: 10px; font-size: clamp(16px, 3.8vw, 20px); font-weight: 600; color: var(--label-2); }
+    .tz-note { margin: 10px 0 0; font-size: 13px; color: var(--label-3); text-align: center; }
+
+    .section { font-size: 20px; font-weight: 700; margin: 26px 2px 12px; letter-spacing: -0.3px; }
+
+    /* Buttons: filled pills */
+    .btn {
+      font: inherit; font-size: 17px; font-weight: 600;
+      min-height: 56px; padding: 0 22px;
+      border: 1px solid var(--glass-edge); border-radius: 999px;
+      background: var(--glass-strong); color: var(--blue); cursor: pointer;
+      display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+      box-shadow: var(--lift-sm);
+      touch-action: manipulation; transition: transform 0.12s ease, filter 0.12s ease;
+    }
+    .btn:active:not(:disabled) { transform: scale(0.97); filter: brightness(0.95); }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn svg { width: 22px; height: 22px; }
+    .btn.yellow { background: var(--blue); color: #fff; border-color: transparent; box-shadow: 0 8px 20px rgba(0, 122, 255, 0.32); }
+    .btn.green { background: linear-gradient(180deg, #3DD563 0%, #28B84C 100%); color: #fff; border-color: transparent; box-shadow: 0 8px 20px rgba(52, 199, 89, 0.32); }
+    .btn.pink { background: var(--pink); color: #fff; border-color: transparent; }
+    .btn.purple { background: var(--purple); color: #fff; border-color: transparent; }
+    .btn.dark { background: var(--label); color: #fff; border-color: transparent; }
+    .btn.full { width: 100%; }
+
+    /* Search-field style input */
+    .field {
+      flex: 1 1 auto; min-width: 0;
+      display: flex; align-items: center; gap: 10px;
+      background: var(--glass-strong); border: 1px solid var(--glass-edge); border-radius: 18px;
+      padding: 0 16px; min-height: 58px; box-shadow: var(--lift-sm);
+      transition: box-shadow 0.15s ease;
+    }
+    .field:focus-within { box-shadow: 0 0 0 4px rgba(0, 122, 255, 0.28), var(--lift-sm); }
+    .field .hash { font-size: 20px; font-weight: 600; color: var(--label-3); }
+    .field input {
+      flex: 1; min-width: 0; border: 0; outline: none; background: transparent;
+      font: inherit; font-size: 22px; font-weight: 600; letter-spacing: 0.5px; color: var(--label); padding: 12px 0;
+    }
+    .field input::placeholder { color: var(--label-3); font-weight: 500; letter-spacing: 0; }
+    .field input:disabled { color: var(--label-3); }
+
+    .notice {
+      margin-top: 16px; padding: 12px 16px; font-size: 14px; font-weight: 500; line-height: 1.4;
+      background: rgba(255, 204, 0, 0.22); border: 1px solid rgba(255, 255, 255, 0.7); border-radius: 18px;
+    }
+
+    /* Result card */
+    .result {
+      margin-top: 20px; padding: 16px 18px; font-size: 17px;
+      background: var(--glass-strong); border: 1px solid var(--glass-edge); border-radius: 24px; box-shadow: var(--lift);
+    }
+    .result.loading { display: flex; align-items: center; gap: 14px; font-weight: 600; color: var(--label-2); }
+    .result.ok { background: linear-gradient(135deg, rgba(52, 199, 89, 0.28), rgba(255, 255, 255, 0.78)); }
+    .result.info { background: linear-gradient(135deg, rgba(0, 122, 255, 0.24), rgba(255, 255, 255, 0.78)); }
+    .result.error { background: linear-gradient(135deg, rgba(255, 59, 48, 0.26), rgba(255, 255, 255, 0.78)); }
+    .result .title { font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.4px; color: var(--label-2); margin-bottom: 4px; }
+    .result .name { font-size: clamp(24px, 6vw, 32px); font-weight: 700; line-height: 1.12; letter-spacing: -0.5px; }
+    .result .line { margin-top: 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .result .msg { margin-top: 6px; line-height: 1.4; color: var(--label-2); font-weight: 500; }
+    .spinner {
+      width: 26px; height: 26px; border-radius: 50%;
+      border: 3px solid rgba(60, 60, 67, 0.18); border-top-color: var(--blue);
+      animation: spin 0.8s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* Capsule tags */
+    .action-badge {
+      display: inline-flex; align-items: center; border-radius: 999px; padding: 5px 12px;
+      font-weight: 600; font-size: 15px; color: #fff;
+    }
+    .a-shift-in { background: var(--green); }
+    .a-break-out { background: var(--orange); }
+    .a-return-in { background: var(--blue); }
+    .a-shift-out { background: var(--red); }
+    .status { display: inline-flex; align-items: center; border-radius: 999px; padding: 5px 12px; font-weight: 600; font-size: 15px; }
+    .status.late { background: rgba(255, 59, 48, 0.15); color: #D70015; }
+    .status.ontime { background: rgba(52, 199, 89, 0.18); color: #1E8E3E; }
+    .time { font-weight: 600; font-size: 18px; color: var(--label-2); }
+
+    /* Recent list: inset grouped rows */
+    #recent { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+    #recent li {
+      display: flex; align-items: center; gap: 8px 10px; flex-wrap: wrap;
+      background: var(--glass-strong); border: 1px solid var(--glass-edge); border-radius: 18px; box-shadow: var(--lift-sm);
+      padding: 12px 16px; font-size: 15px;
+    }
+    #recent .r-name { font-weight: 600; flex: 1 1 140px; }
+    #recent .r-time { color: var(--label-2); font-variant-numeric: tabular-nums; }
+    #recent .action-badge, #recent .status { font-size: 13px; padding: 3px 10px; }
+    #recent li.empty { display: block; color: var(--label-3); font-weight: 500; text-align: center; }
+
+    details.supervisor {
+      margin-top: 20px; background: var(--glass-strong); border: 1px solid var(--glass-edge); border-radius: 20px;
+      box-shadow: var(--lift-sm); padding: 14px 16px;
+    }
+    details.supervisor summary { cursor: pointer; font-weight: 600; color: var(--label-2); }
+    .override-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-top: 12px; }
+    .override-grid .btn { min-height: 48px; font-size: 15px; color: #fff; border-color: transparent; }
+    .override-note { font-size: 13px; color: var(--label-3); margin: 10px 0 0; }
+
+    footer { text-align: center; font-size: 11px; font-weight: 500; color: var(--label-3); padding: 6px 16px 18px; }
+
+
+    /* ===== Face enrollment page ===== */
+    .app.enroll { max-width: 1180px; }
+    .panel {
+      margin-top: 16px; padding: 16px 18px;
+      background: var(--glass-strong); border: 1px solid var(--glass-edge); border-radius: 22px; box-shadow: var(--lift-sm);
+      -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur);
+    }
+    .panel .section { margin: 0 0 6px; }
+    .note { margin: 0 0 8px; color: var(--label-2); font-size: 14px; line-height: 1.45; }
+    .lbl { display: block; font-size: 13px; font-weight: 600; color: var(--label-2); margin: 10px 2px 6px; }
+    .txt {
+      font: inherit; font-size: 16px; width: 100%; min-height: 48px; padding: 10px 14px; color: var(--label);
+      border: 1px solid var(--hairline); border-radius: 14px; background: rgba(255, 255, 255, 0.9); outline: none;
+    }
+    .txt:focus { box-shadow: 0 0 0 4px rgba(0, 122, 255, 0.28); border-color: var(--blue); }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
+    .row .btn { flex: 1 1 160px; min-height: 50px; font-size: 16px; }
+    .status-line { margin-top: 10px; min-height: 20px; font-size: 14px; font-weight: 600; color: var(--label-2); line-height: 1.4; }
+
+    .egrid { display: grid; gap: 20px; grid-template-columns: minmax(0, 1fr); margin-top: 16px; }
+    @media (min-width: 860px) { .egrid { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); align-items: start; } }
+    .egrid > * { min-width: 0; }
+
+    .cam-stage { display: grid; place-items: center; }
+    .viewer {
+      position: relative; width: min(100%, 520px); aspect-ratio: 1 / 1;
+      background: #0B0B12; border-radius: 28px; overflow: hidden;
+      box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.6), 0 18px 40px rgba(31, 38, 89, 0.22);
+    }
+    .viewer video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+    .viewer.mirror video { transform: scaleX(-1); }
+    .viewer .placeholder {
+      position: absolute; inset: 0; z-index: 2; display: flex; align-items: center; justify-content: center;
+      color: rgba(255, 255, 255, 0.85); text-align: center; padding: 24px; font-weight: 600; background: #0B0B12;
+    }
+    .scan-frame {
+      position: absolute; inset: 14%; z-index: 1; pointer-events: none; border-radius: 50%;
+      border: 3px dashed rgba(255, 255, 255, 0.7);
+    }
+
+    .sel-name { font-size: 22px; font-weight: 700; letter-spacing: -0.3px; }
+    .sel-meta { color: var(--label-2); font-size: 14px; margin-top: 2px; }
+    .consent { display: flex; gap: 10px; align-items: flex-start; margin-top: 14px; font-size: 15px; line-height: 1.4; cursor: pointer; }
+    .consent input { width: 22px; height: 22px; margin: 0; flex: 0 0 auto; accent-color: var(--blue); }
+    .dots { display: flex; gap: 8px; margin-top: 14px; }
+    .dots span { width: 14px; height: 14px; border-radius: 50%; background: rgba(60, 60, 67, 0.18); }
+    .dots span.on { background: var(--green); }
+
+    .list-col .section { margin: 0 2px 10px; }
+    .list-col .field { min-height: 48px; }
+    .list-col .field input { font-size: 16px; font-weight: 500; letter-spacing: 0; }
+    .counts { margin: 10px 4px; font-size: 13px; color: var(--label-2); }
+    #empList { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; max-height: 62vh; overflow-y: auto; }
+    #empList li {
+      display: flex; align-items: center; gap: 10px; padding: 12px 14px; cursor: pointer;
+      background: var(--glass-strong); border: 1px solid var(--glass-edge); border-radius: 16px; box-shadow: var(--lift-sm);
+    }
+    #empList li.sel { box-shadow: 0 0 0 3px var(--blue), var(--lift-sm); }
+    #empList .e-name { flex: 1; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #empList .e-id { color: var(--label-2); font-size: 13px; font-variant-numeric: tabular-nums; }
+    .e-chip { font-size: 12px; font-weight: 600; border-radius: 999px; padding: 3px 10px; }
+    .e-chip.yes { background: rgba(52, 199, 89, 0.18); color: #1E8E3E; }
+    .e-chip.no { background: rgba(142, 142, 147, 0.2); color: var(--label-2); }
+    .chip:not(.live)::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: #8E8E93; }
+    html.dark .txt { background: rgba(255, 255, 255, 0.08); }
+    html.dark .e-chip.yes { color: #6EE7A0; }
+
+
+    /* ===== Dark mode (html.dark is set by the theme script in <head>) ===== */
+    .icon-sun { display: none; }
+    html.dark .icon-sun { display: block; }
+    html.dark .icon-moon { display: none; }
+
+    html.dark {
+      color-scheme: dark;
+      --label: #F2F2F7;
+      --label-2: rgba(235, 235, 245, 0.72);
+      --label-3: rgba(235, 235, 245, 0.46);
+      --blue: #0A84FF;
+      --green: #30D158;
+      --orange: #FF9F0A;
+      --red: #FF453A;
+      --purple: #BF5AF2;
+      --pink: #FF375F;
+      --glass: rgba(28, 28, 40, 0.52);
+      --glass-strong: rgba(48, 48, 64, 0.62);
+      --glass-edge: rgba(255, 255, 255, 0.14);
+      --hairline: rgba(255, 255, 255, 0.16);
+      --lift: 0 1px 0 rgba(255, 255, 255, 0.08) inset, 0 14px 36px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.3);
+      --lift-sm: 0 1px 0 rgba(255, 255, 255, 0.08) inset, 0 6px 16px rgba(0, 0, 0, 0.4);
+    }
+    html.dark body {
+      background-color: #0B0B18;
+      background-image:
+        radial-gradient(60% 50% at 12% 10%, rgba(37, 99, 235, 0.55) 0%, rgba(37, 99, 235, 0) 70%),
+        radial-gradient(55% 45% at 92% 12%, rgba(124, 58, 237, 0.55) 0%, rgba(124, 58, 237, 0) 70%),
+        radial-gradient(60% 55% at 88% 92%, rgba(219, 39, 119, 0.45) 0%, rgba(219, 39, 119, 0) 70%),
+        radial-gradient(55% 50% at 8% 92%, rgba(234, 88, 12, 0.35) 0%, rgba(234, 88, 12, 0) 70%),
+        linear-gradient(160deg, #0B1022 0%, #140E2A 50%, #1C0B1A 100%);
+    }
+    @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+      html.dark { --glass: rgba(28, 28, 40, 0.9); --glass-strong: rgba(48, 48, 64, 0.95); }
+    }
+    html.dark .clock { background: linear-gradient(180deg, #FFFFFF 0%, #C9CBFF 100%); -webkit-background-clip: text; background-clip: text; color: transparent; }
+    html.dark .btn.dark { background: #F2F2F7; color: #1C1C1E; }
+    html.dark .field input { color: var(--label); }
+    html.dark .notice, html.dark .diag { background: rgba(255, 214, 10, 0.16); border-color: var(--glass-edge); }
+    html.dark .result.ok { background: linear-gradient(135deg, rgba(48, 209, 88, 0.3), rgba(40, 40, 56, 0.75)); }
+    html.dark .result.info { background: linear-gradient(135deg, rgba(10, 132, 255, 0.3), rgba(40, 40, 56, 0.75)); }
+    html.dark .result.error { background: linear-gradient(135deg, rgba(255, 69, 58, 0.3), rgba(40, 40, 56, 0.75)); }
+    html.dark .status.late { background: rgba(255, 69, 58, 0.22); color: #FF8A80; }
+    html.dark .status.ontime { background: rgba(48, 209, 88, 0.22); color: #6EE7A0; }
+
+    /* Kiosk: solid result over the camera, settings sheet */
+    html.dark .viewer { box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.12), 0 18px 40px rgba(0, 0, 0, 0.5); }
+    html.dark .viewer .result { background: #23232F; }
+    html.dark .viewer .result.ok { background: linear-gradient(135deg, #14442A 0%, #23232F 100%); }
+    html.dark .viewer .result.info { background: linear-gradient(135deg, #0E3A6B 0%, #23232F 100%); }
+    html.dark .viewer .result.error { background: linear-gradient(135deg, #5A1A17 0%, #23232F 100%); }
+    html.dark dialog { background: rgba(30, 30, 42, 0.88); }
+    html.dark dialog::backdrop { background: rgba(0, 0, 0, 0.5); }
+    html.dark .dlg input, html.dark .dlg select { background: rgba(255, 255, 255, 0.08); color: var(--label); }
+    html.dark .dlg .status-line.ok { color: #30D158; }
+    html.dark .dlg .status-line.bad { color: #FF6961; }
+
+    /* Scanner */
+    html.dark .sent { background: linear-gradient(135deg, rgba(48, 209, 88, 0.3), rgba(40, 40, 56, 0.75)); }
+  </style>
+</head>
+<body>
+  <div class="app enroll">
+    <div class="toolbar">
+      <span class="tile" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/>
+          <circle cx="12" cy="11" r="3.2"/><path d="M7.5 17.5c1-1.9 2.6-2.8 4.5-2.8s3.5.9 4.5 2.8"/>
+        </svg>
+      </span>
+      <span class="brand">Face enrollment</span>
+      <span class="spacer"></span>
+      <button class="tile" id="themeBtn" type="button" aria-label="Switch light or dark mode" onclick="toggleTheme()">
+        <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>
+        <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+      </button>
+<span class="chip" id="connChip">Not connected</span>
+    </div>
+
+    <section class="panel" id="connectCard">
+      <h2 class="section">Connect to the attendance sheet</h2>
+      <p class="note">For admins only. Use the same web app link as the kiosk and the <b>admin passcode</b> (ADMIN_KEY in the Config tab).</p>
+      <label class="lbl" for="api">Web app link</label>
+      <input class="txt" id="api" type="url" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="off" spellcheck="false">
+      <label class="lbl" for="adminKey">Admin passcode</label>
+      <input class="txt" id="adminKey" type="password" autocomplete="off" spellcheck="false">
+      <div class="row"><button class="btn yellow" id="connectBtn" type="button">Connect</button></div>
+      <div class="status-line" id="connectMsg" role="alert"></div>
+    </section>
+
+    <div class="egrid" id="workArea" hidden>
+      <section class="cam-col">
+        <div class="cam-stage">
+          <div class="viewer" id="viewer">
+            <video id="video" playsinline muted autoplay></video>
+            <div class="scan-frame" aria-hidden="true"></div>
+            <div class="placeholder" id="camMsg">Starting camera...</div>
+          </div>
+        </div>
+        <div class="panel" id="selPanel" hidden>
+          <div class="sel-name" id="selName"></div>
+          <div class="sel-meta" id="selMeta"></div>
+          <label class="consent">
+            <input type="checkbox" id="consent">
+            <span>I confirm <b id="consentName"></b> has signed the face data consent form.</span>
+          </label>
+          <div class="dots" id="dots" aria-hidden="true"></div>
+          <div class="status-line" id="capMsg" role="status"></div>
+          <div class="row">
+            <button class="btn yellow" id="captureBtn" type="button">Capture face</button>
+            <button class="btn" id="deleteBtn" type="button" hidden>Delete face data</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="list-col">
+        <h2 class="section">Employees</h2>
+        <label class="field" for="search">
+          <span class="hash" aria-hidden="true">&#8981;</span>
+          <span class="sr-only">Search</span>
+          <input id="search" type="search" placeholder="Search name or ID #" autocomplete="off">
+        </label>
+        <div class="counts" id="counts"></div>
+        <ul id="empList"></ul>
+      </section>
+    </div>
+
+    <p class="tz-note">The camera picture stays on this device. Only a face signature (a list of numbers, not a photo) is saved to the attendance sheet.</p>
+  </div>
+
+  <footer>For Internal Use Only</footer>
+
+  <script>
+    'use strict';
+
+    const SAMPLES = 5;            // face samples per employee
+    const MIN_SCORE = 0.7;        // detector confidence needed for a sample
+    const MIN_FACE_SHARE = 0.2;   // face width as a share of the picture ("come closer" below this)
+    const MAX_SPREAD = 0.5;       // samples must be this similar to each other
+    const CAPTURE_LIMIT_MS = 30000;
+
+    // Same storage names as the kiosk in this folder (a test folder never mixes with /kiosk/).
+    const STORE_NS = (function () {
+      const m = location.pathname.match(/\/([^\/]+)\/[^\/]*$/);
+      const folder = m ? m[1] : 'kiosk';
+      return folder === 'kiosk' ? 'att.' : 'att.' + folder + '.';
+    })();
+    function nsKey(key) { return key.replace(/^att\./, STORE_NS); }
+    function store(key, value) {
+      try {
+        if (value === undefined) return localStorage.getItem(nsKey(key)) || '';
+        localStorage.setItem(nsKey(key), value);
+      } catch (e) { /* storage blocked */ }
+      return value;
+    }
+    function sstore(key, value) {
+      try {
+        if (value === undefined) return sessionStorage.getItem(nsKey(key)) || '';
+        sessionStorage.setItem(nsKey(key), value);
+      } catch (e) { /* storage blocked */ }
+      return value;
+    }
+    function $(id) { return document.getElementById(id); }
+    function make(tag, cls, text) {
+      const n = document.createElement(tag);
+      if (cls) n.className = cls;
+      if (text != null) n.textContent = text;
+      return n;
+    }
+    function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+
+    const state = { api: store('att.api'), key: sstore('att.adminKey'), employees: [], selected: null, capturing: false, stream: null };
+    $('api').value = state.api;
+    $('adminKey').value = state.key;
+
+    // ---------------------------------------------------------------
+    // Server calls
+    // ---------------------------------------------------------------
+    async function callApi(payload) {
+      const controller = new AbortController();
+      const timer = setTimeout(function () { controller.abort(); }, 45000);
+      try {
+        const res = await fetch(state.api, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify(Object.assign({ adminKey: state.key }, payload)),
+          redirect: 'follow',
+          signal: controller.signal
+        });
+        const text = await res.text();
+        try { return JSON.parse(text); } catch (e) {
+          throw new Error('Google sent an unexpected reply. Check the web app link and that the deployment access is "Anyone".');
+        }
+      } catch (e) {
+        if (e.name === 'AbortError') throw new Error('The server took too long to answer. Please try again.');
+        if (e instanceof TypeError) throw new Error('Can\'t reach the attendance server. Check the internet connection and the web app link.');
+        throw e;
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    // ---------------------------------------------------------------
+    // Connect and employee list
+    // ---------------------------------------------------------------
+    async function connect() {
+      const api = $('api').value.trim();
+      const key = $('adminKey').value;
+      if (!/^https:\/\/script\.google\.com\/(a\/macros\/[^/]+\/|macros\/)s\/[A-Za-z0-9_-]+\/exec$/.test(api)) {
+        $('connectMsg').textContent = 'The link should look like https://script.google.com/macros/s/.../exec';
+        return;
+      }
+      if (!key) { $('connectMsg').textContent = 'Enter the admin passcode.'; return; }
+      state.api = api;
+      state.key = key;
+      $('connectBtn').disabled = true;
+      $('connectMsg').textContent = 'Connecting...';
+      try {
+        await loadEmployees();
+        store('att.api', api);
+        sstore('att.adminKey', key);
+        $('connectCard').hidden = true;
+        $('workArea').hidden = false;
+        $('connChip').textContent = 'Connected';
+        $('connChip').className = 'chip live';
+        startCamera();
+        FaceKit.load().catch(function () { /* shown when capturing */ });
+      } catch (e) {
+        $('connectMsg').textContent = e.message || String(e);
+      } finally {
+        $('connectBtn').disabled = false;
+      }
+    }
+
+    async function loadEmployees() {
+      const res = await callApi({ action: 'adminEmployees' });
+      if (!res || res.result !== 'ok') throw new Error((res && res.message) || 'Could not load employees.');
+      state.employees = res.employees || [];
+      if (res.face && !res.face.enabled) {
+        $('counts').dataset.off = '1';
+      }
+      renderList();
+    }
+
+    function renderList() {
+      const q = $('search').value.trim().toLowerCase();
+      const list = state.employees.filter(function (e) {
+        return !q || (e.name + ' ' + e.id).toLowerCase().indexOf(q) !== -1;
+      }).sort(function (a, b) { return a.name.localeCompare(b.name); });
+      const enrolled = state.employees.filter(function (e) { return e.samples > 0; }).length;
+      $('counts').textContent = enrolled + ' of ' + state.employees.length + ' enrolled' +
+        ($('counts').dataset.off ? ' · Face check is OFF at the kiosk (FACE_CHECK in Config)' : '');
+      $('empList').replaceChildren.apply($('empList'), list.map(function (e) {
+        const li = make('li', state.selected && state.selected.id === e.id ? 'sel' : '');
+        li.tabIndex = 0;
+        li.appendChild(make('span', 'e-name', e.name || '(no name)'));
+        li.appendChild(make('span', 'e-id', e.id));
+        li.appendChild(make('span', 'e-chip ' + (e.samples ? 'yes' : 'no'), e.samples ? 'Enrolled' : 'Not enrolled'));
+        li.addEventListener('click', function () { select(e); });
+        li.addEventListener('keydown', function (ev) { if (ev.key === 'Enter') select(e); });
+        return li;
+      }));
+    }
+
+    function select(e) {
+      if (state.capturing) return;
+      state.selected = e;
+      $('selPanel').hidden = false;
+      $('selName').textContent = e.name || '(no name)';
+      $('selMeta').textContent = 'ID # ' + e.id + (e.samples ? ' · Enrolled ' + e.enrolled : ' · Not enrolled yet');
+      $('consentName').textContent = e.name || ('ID # ' + e.id);
+      $('consent').checked = false;
+      $('deleteBtn').hidden = !e.samples;
+      $('captureBtn').textContent = e.samples ? 'Capture again' : 'Capture face';
+      setDots(0);
+      $('capMsg').textContent = 'Ask ' + (e.name || 'the employee') + ' to look straight at the camera, then tap ' + $('captureBtn').textContent + '.';
+      renderList();
+    }
+
+    // ---------------------------------------------------------------
+    // Camera
+    // ---------------------------------------------------------------
+    async function startCamera() {
+      const video = $('video');
+      try {
+        state.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 720 }, height: { ideal: 720 } }, audio: false });
+        video.srcObject = state.stream;
+        await video.play();
+        $('camMsg').hidden = true;
+        $('viewer').classList.add('mirror');
+      } catch (e) {
+        $('camMsg').hidden = false;
+        $('camMsg').textContent = 'Camera not available (' + (e.name || 'error') + '). Allow the camera for this site, then reload.';
+      }
+    }
+
+    function setDots(n) {
+      const dots = [];
+      for (let i = 0; i < SAMPLES; i++) dots.push(make('span', i < n ? 'on' : ''));
+      $('dots').replaceChildren.apply($('dots'), dots);
+    }
+
+    // ---------------------------------------------------------------
+    // Capture and save
+    // ---------------------------------------------------------------
+    async function capture() {
+      const e = state.selected;
+      if (!e || state.capturing) return;
+      if (!$('consent').checked) { $('capMsg').textContent = 'Tick the consent box first.'; return; }
+      const video = $('video');
+      if (!state.stream || video.readyState < 2) { $('capMsg').textContent = 'The camera is not ready.'; return; }
+
+      state.capturing = true;
+      $('captureBtn').disabled = true;
+      $('deleteBtn').disabled = true;
+      try {
+        $('capMsg').textContent = 'Loading the face model...';
+        await FaceKit.load();
+        const samples = [];
+        let lastTake = 0;
+        const stopAt = Date.now() + CAPTURE_LIMIT_MS;
+        setDots(0);
+        while (samples.length < SAMPLES && Date.now() < stopAt) {
+          const faces = await FaceKit.detect(video, 416);
+          if (!faces.length) $('capMsg').textContent = 'Look straight at the camera.';
+          else if (faces.length > 1) $('capMsg').textContent = 'Only one person in front of the camera, please.';
+          else if (faces[0].box.width / video.videoWidth < MIN_FACE_SHARE) $('capMsg').textContent = 'Come a little closer to the camera.';
+          else if (faces[0].score < MIN_SCORE) $('capMsg').textContent = 'Hold still and face the camera.';
+          else if (Date.now() - lastTake > 500) {
+            samples.push(Array.from(faces[0].descriptor));
+            lastTake = Date.now();
+            setDots(samples.length);
+            $('capMsg').textContent = 'Got ' + samples.length + ' of ' + SAMPLES + '. Keep looking at the camera, turn your head slightly.';
+          }
+          await sleep(150);
+        }
+        if (samples.length < SAMPLES) throw new Error('Not enough clear face samples. Check the lighting and try again.');
+
+        let spread = 0;
+        for (let i = 0; i < samples.length; i++) {
+          for (let j = i + 1; j < samples.length; j++) spread = Math.max(spread, FaceKit.distance(samples[i], samples[j]));
+        }
+        if (spread > MAX_SPREAD) throw new Error('The samples did not match each other well (someone else may have been in view). Please try again.');
+
+        $('capMsg').textContent = 'Saving...';
+        const res = await callApi({ action: 'enrollFace', id: e.id, consent: true, descriptors: samples });
+        if (!res || res.result !== 'ok') throw new Error((res && res.message) || 'Could not save.');
+        $('capMsg').textContent = res.message;
+        await loadEmployees();
+        const updated = state.employees.filter(function (x) { return x.id === e.id; })[0];
+        if (updated) { state.capturing = false; select(updated); $('capMsg').textContent = res.message; }
+      } catch (err) {
+        $('capMsg').textContent = err.message || String(err);
+        setDots(0);
+      } finally {
+        state.capturing = false;
+        $('captureBtn').disabled = false;
+        $('deleteBtn').disabled = false;
+      }
+    }
+
+    async function removeFace() {
+      const e = state.selected;
+      if (!e || state.capturing) return;
+      if (!window.confirm('Delete the face data for ' + (e.name || e.id) + '? They will need to enrol again to use the face check.')) return;
+      $('deleteBtn').disabled = true;
+      try {
+        const res = await callApi({ action: 'deleteFace', id: e.id });
+        if (!res || res.result !== 'ok') throw new Error((res && res.message) || 'Could not delete.');
+        await loadEmployees();
+        const updated = state.employees.filter(function (x) { return x.id === e.id; })[0];
+        if (updated) select(updated);
+        $('capMsg').textContent = res.message;
+      } catch (err) {
+        $('capMsg').textContent = err.message || String(err);
+      } finally {
+        $('deleteBtn').disabled = false;
+      }
+    }
+
+    $('connectBtn').addEventListener('click', connect);
+    $('adminKey').addEventListener('keydown', function (ev) { if (ev.key === 'Enter') connect(); });
+    $('search').addEventListener('input', renderList);
+    $('captureBtn').addEventListener('click', capture);
+    $('deleteBtn').addEventListener('click', removeFace);
+    window.addEventListener('pagehide', function () {
+      if (state.stream) state.stream.getTracks().forEach(function (t) { t.stop(); });
+    });
+
+    if (state.api && state.key) connect();
+  </script>
+</body>
+</html>
