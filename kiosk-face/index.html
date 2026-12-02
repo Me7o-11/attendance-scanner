@@ -800,6 +800,10 @@
       // Face check (QR + face): after a badge scan, confirm the face matches its owner
       // ---------------------------------------------------------------
       const FACE_TIMEOUT_MS = 8000;
+      // Closest face only: about 14% of the picture width = within about 1 m of a tablet camera.
+      // People waiting 1.5-2 m behind are smaller and are ignored.
+      const FACE_MIN_SHARE = 0.14;
+      const FACE_CROWD_RATIO = 0.8;   // a second face this close in size = two people at the front
       let faceCfg = { enabled: false, threshold: 0.45, requireEnrollment: false, blink: false };
       try { faceCfg = Object.assign(faceCfg, JSON.parse(store('att.faceCfg') || '{}')); } catch (e) { /* defaults */ }
       let faceData = {};
@@ -831,21 +835,43 @@
         if (!samples || !samples.length) return { result: 'not_enrolled' };
         if (typeof FaceKit === 'undefined') return { result: 'unavailable' };
         const name = employeeNames[id] || ('ID # ' + id);
-        showFacePrompt(name, 'Getting the face check ready...');
-        try { await withTimeout(FaceKit.load(), 20000); } catch (e) { return { result: 'unavailable' }; }
+        if (!FaceKit.isReady()) {
+          showFacePrompt(name, 'Getting the face check ready...');
+          try { await withTimeout(FaceKit.load(), 20000); } catch (e) { return { result: 'unavailable' }; }
+        }
         const video = document.querySelector('#reader video');
         if (!video || video.readyState < 2) return { result: 'unavailable' };
 
-        showFacePrompt(name, faceCfg.blink ? 'Look at the camera and blink once.' : 'Look at the camera.');
+        const startMsg = faceCfg.blink ? 'Look at the camera and blink once.' : 'Look at the camera.';
+        let shownMsg = '';
+        function prompt(msg) { if (msg !== shownMsg) { shownMsg = msg; showFacePrompt(name, msg); } }
+        prompt(startMsg);
         const deadline = Date.now() + FACE_TIMEOUT_MS;
         let best = Infinity;
-        let sawFace = false;
+        let sawFace = false;          // a usable (close, single) face was checked
+        let lastIssue = '';           // 'far' | 'crowd' when faces were seen but not usable
         let eyesClosed = false;
         let blinked = !faceCfg.blink;
         while (Date.now() < deadline) {
           let faces;
-          try { faces = await FaceKit.detect(video, 320); } catch (e) { return { result: 'unavailable' }; }
+          try { faces = await FaceKit.detect(video); } catch (e) { return { result: 'unavailable' }; }
           if (faces.length) {
+            // Closest face only: people further back in the line look smaller and are ignored.
+            const frameWidth = video.videoWidth || video.clientWidth || 1;
+            if (faces[0].box.width / frameWidth < FACE_MIN_SHARE) {
+              lastIssue = 'far';
+              prompt('Step closer to the camera.');
+              await new Promise(function (r) { setTimeout(r, 30); });
+              continue;
+            }
+            // One person at a time: if a second face is nearly as big, we can't tell who is in front.
+            if (faces.length > 1 && faces[1].box.width >= faces[0].box.width * FACE_CROWD_RATIO) {
+              lastIssue = 'crowd';
+              prompt('One person at a time, please.');
+              await new Promise(function (r) { setTimeout(r, 30); });
+              continue;
+            }
+            if (shownMsg !== startMsg && shownMsg !== 'Now blink once.') prompt(startMsg);
             sawFace = true;
             const d = FaceKit.bestDistance(faces[0].descriptor, samples);
             if (d < best) best = d;
@@ -855,12 +881,16 @@
               else if (eyesClosed && open > 0.24) blinked = true;
             }
             if (d <= faceCfg.threshold && blinked) return { result: 'matched', distance: Math.round(d * 1000) / 1000 };
-            if (d <= faceCfg.threshold && !blinked) showFacePrompt(name, 'Now blink once.');
+            if (d <= faceCfg.threshold && !blinked) prompt('Now blink once.');
+          } else if (Date.now() > deadline - FACE_TIMEOUT_MS + 1200) {
+            prompt('Step closer and look at the camera.');   // no face found: usually too far away
           }
-          await new Promise(function (r) { setTimeout(r, 120); });
+          await new Promise(function (r) { setTimeout(r, 30); });   // next camera frame
         }
         let reason;
-        if (!sawFace) reason = 'No face was seen. Look straight at the camera and scan your badge again.';
+        if (!sawFace && lastIssue === 'crowd') reason = 'More than one person was in front of the camera. One person at a time, then scan your badge again.';
+        else if (!sawFace && lastIssue === 'far') reason = 'Your face was too far from the camera. Step closer and scan your badge again.';
+        else if (!sawFace) reason = 'No face was seen. Stand close to the camera, look straight at it, and scan your badge again.';
         else if (best <= faceCfg.threshold && !blinked) reason = 'Please blink when asked, then scan your badge again.';
         else reason = 'The face doesn\'t match this badge. Scan again, or see a supervisor.';
         return { result: 'failed', distance: isFinite(best) ? Math.round(best * 1000) / 1000 : null, reason: reason };
@@ -1173,9 +1203,13 @@
       // No qrbox: the whole camera frame is scanned, so a badge anywhere in view is read.
       // The corner brackets on screen are only a guide. A square stream fits the square viewer.
       const scanConfig = {
-        fps: 10,
+        fps: 15,
         aspectRatio: 1.0
       };
+      // Faster reading: QR codes only, and the browser's built-in barcode reader when
+      // available (Chrome on Android). Other browsers use the library's own reader.
+      const readerConfig = { verbose: false, experimentalFeatures: { useBarCodeDetectorIfSupported: true } };
+      if (typeof Html5QrcodeSupportedFormats !== 'undefined') readerConfig.formatsToSupport = [Html5QrcodeSupportedFormats.QR_CODE];
   
       function onDecoded(text) {
         if (busy || el.dialog.open) return; // ignore scans while settings are open
@@ -1192,7 +1226,7 @@
         el.diag.hidden = true;
         el.placeholder.hidden = false;
         el.placeholder.textContent = 'Starting camera...';
-        if (!scanner) scanner = new Html5Qrcode('reader', { verbose: false });
+        if (!scanner) scanner = new Html5Qrcode('reader', readerConfig);
         // Insist on the chosen camera (front by default); some tablets ignore a plain preference.
         const target = source || { facingMode: { exact: cfg.facing } };
         try {
