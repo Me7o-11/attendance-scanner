@@ -2,14 +2,16 @@
  * Attendance kiosk - offline copy (service worker)
  * Lives next to kiosk/index.html on GitHub Pages.
  *
- * - The kiosk page: newest version when online, saved copy when offline.
- * - The QR scanner library, face model files and fonts: saved copy first, refreshed in the background.
+ * - The kiosk's own files (pages, face.js): newest version when online, saved copy
+ *   when offline, so updates on GitHub reach the tablet straight away.
+ * - Libraries, face model files and fonts from other sites (fixed versions):
+ *   saved copy first, refreshed in the background.
  * - Scans (POST requests to Google) are never cached; when offline the page
  *   saves them on the tablet itself and sends them later.
  */
 // One cache per folder (scope), so a test kiosk in another folder never removes the live kiosk's copy.
 const SCOPE = self.registration ? self.registration.scope : '';
-const CACHE = 'attendance-kiosk-v2 ' + SCOPE;
+const CACHE = 'attendance-kiosk-v3 ' + SCOPE;
 const LEGACY = 'attendance-kiosk-v1';   // the first offline version, used only by /kiosk/
 const PRECACHE = [
   './',
@@ -67,6 +69,22 @@ self.addEventListener('fetch', function (event) {
             return r || caches.match(url.pathname.endsWith('/') ? './' : './index.html');
           });
         })
+    );
+    return;
+  }
+
+  if (url.origin === self.location.origin) {
+    // Our own files: network first, saved copy only when offline.
+    event.respondWith(
+      fetch(req, { cache: 'no-cache' })
+        .then(function (res) {
+          if (res && res.ok) {
+            const copy = res.clone();
+            caches.open(CACHE).then(function (cache) { cache.put(req, copy); });
+          }
+          return res;
+        })
+        .catch(function () { return caches.match(req, { ignoreSearch: true }); })
     );
     return;
   }
