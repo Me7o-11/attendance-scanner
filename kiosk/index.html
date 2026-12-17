@@ -31,6 +31,8 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800;900&display=swap" rel="stylesheet">
     <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+    <!-- Face check helpers (the face model itself loads only when FACE_CHECK is on). -->
+    <script src="face.js"></script>
     <style>
     /* ===== iPhone-style "Liquid Glass" theme ===== */
     :root {
@@ -396,6 +398,9 @@
     .sync-note.problem { background: rgba(255, 59, 48, 0.16); }
     html.dark .chip.offline { color: #FFB340; }
     html.dark .viewer .result.queued { background: linear-gradient(135deg, #4A3410 0%, #23232F 100%); }
+    /* Face check card */
+    .viewer .result.face { background: linear-gradient(135deg, #D6E8FF 0%, #FFFFFF 100%); }
+    html.dark .viewer .result.face { background: linear-gradient(135deg, #10305A 0%, #23232F 100%); }
 
     /* ===== Dark mode (html.dark is set by the theme script in <head>) ===== */
     .icon-sun { display: none; }
@@ -456,6 +461,32 @@
 
     /* Scanner */
     html.dark .sent { background: linear-gradient(135deg, rgba(48, 209, 88, 0.3), rgba(40, 40, 56, 0.75)); }
+  </style>
+  <style>
+    /* ===== View Log window ===== */
+    .log-open { align-self: flex-start; flex: 0 0 auto; }
+    .log-open svg { width: 18px; height: 18px; }
+    dialog.log-dialog { width: min(920px, calc(100vw - 24px)); max-height: calc(100vh - 24px); }
+    .log-controls { display: grid; grid-template-columns: 1fr 1fr auto; gap: 10px; align-items: end; }
+    .log-controls .btn { min-height: 48px; }
+    @media (max-width: 600px) { .log-controls { grid-template-columns: 1fr; } }
+    .log-wrap {
+      overflow: auto; max-height: 52vh; -webkit-overflow-scrolling: touch;
+      border: 1px solid var(--hairline); border-radius: 16px; background: rgba(255, 255, 255, 0.6);
+    }
+    html.dark .log-wrap { background: rgba(255, 255, 255, 0.05); }
+    .log-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    .log-table th, .log-table td { padding: 10px 12px; text-align: left; white-space: nowrap; border-bottom: 1px solid var(--hairline); }
+    .log-table th {
+      position: sticky; top: 0; z-index: 1; background: var(--glass-strong);
+      -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur);
+      font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.3px; color: var(--label-2);
+    }
+    .log-table tbody tr:last-child td { border-bottom: 0; }
+    .log-table td { font-variant-numeric: tabular-nums; }
+    .log-table td:first-child { font-weight: 600; white-space: normal; min-width: 140px; }
+    .log-table td.none { color: var(--label-3); }
+    .log-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }
   </style>
   </head>
   <body>
@@ -547,6 +578,12 @@
             <h2 class="section">Recent on this tablet</h2>
             <ul id="recent"><li class="empty">No scans yet.</li></ul>
           </section>
+
+          <!-- View Log (admins only, opens a window) -->
+          <button class="btn small log-open" id="logOpenBtn" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>
+            View log
+          </button>
         </div>
       </div>
     </div>
@@ -576,7 +613,42 @@
         </div>
       </form>
     </dialog>
-  
+
+    <!-- ===== View Log window (admins only) ===== -->
+    <dialog id="logDialog" class="log-dialog">
+      <form class="dlg" id="logForm" autocomplete="off" novalidate>
+        <h2>View Log</h2>
+        <div class="log-controls">
+          <label>Day
+            <input type="date" id="logDate" required>
+          </label>
+          <label>Admin passcode
+            <input type="password" id="logKey" autocomplete="off" spellcheck="false">
+          </label>
+          <button class="btn yellow" type="submit" id="logShow">Show log</button>
+        </div>
+        <div class="status-line" id="logMsg"></div>
+        <div class="log-wrap" id="logWrap" hidden>
+          <table class="log-table">
+            <thead>
+              <tr>
+                <th scope="col">Name</th>
+                <th scope="col">ID no.</th>
+                <th scope="col">Shift</th>
+                <th scope="col"><span class="log-dot a-shift-in"></span>Shift In</th>
+                <th scope="col"><span class="log-dot a-break-out"></span>Break Out</th>
+                <th scope="col"><span class="log-dot a-return-in"></span>Return In</th>
+                <th scope="col"><span class="log-dot a-shift-out"></span>Shift Out</th>
+              </tr>
+            </thead>
+            <tbody id="logBody"></tbody>
+          </table>
+        </div>
+        <p class="note">For admins. This window closes by itself after 2 minutes without a tap, and the passcode is not saved on the tablet.</p>
+        <button class="btn" type="button" id="logClose">Close</button>
+      </form>
+    </dialog>
+
     <div id="fileReader" aria-hidden="true"></div>
   
     <script>
@@ -589,11 +661,19 @@
   
       // ---------------------------------------------------------------
       // Settings saved on this tablet (never in the page source)
+      // Each GitHub folder keeps its own settings and saved scans, so a test kiosk
+      // (e.g. /kiosk-face/) never mixes with the live one. /kiosk/ keeps the "att." names.
       // ---------------------------------------------------------------
+      const STORE_NS = (function () {
+        const m = location.pathname.match(/\/([^\/]+)\/[^\/]*$/);
+        const folder = m ? m[1] : 'kiosk';
+        return folder === 'kiosk' ? 'att.' : 'att.' + folder + '.';
+      })();
+      function nsKey(key) { return key.replace(/^att\./, STORE_NS); }
       function store(key, value) {
         try {
-          if (value === undefined) return localStorage.getItem(key) || '';
-          localStorage.setItem(key, value);
+          if (value === undefined) return localStorage.getItem(nsKey(key)) || '';
+          localStorage.setItem(nsKey(key), value);
         } catch (e) { /* storage blocked: settings last for this visit only */ }
         return value;
       }
@@ -754,7 +834,7 @@
       // ---------------------------------------------------------------
       // Offline mode: scans are saved on this tablet and sent later
       // ---------------------------------------------------------------
-      const QUEUE_KEY = 'att.queue';
+      const QUEUE_KEY = nsKey('att.queue');
       const SYNC_BATCH = 10;
       let clockOffset = Number(store('att.clockOffset')) || 0;      // server clock minus tablet clock (ms)
       const savedMin = store('att.minMinutes');
@@ -783,7 +863,108 @@
       }
 
       /** Saves a scan on the tablet while offline. Returns a result for the result card. */
-      function queueScan(id) {
+      // ---------------------------------------------------------------
+      // Face check (QR + face): after a badge scan, confirm the face matches its owner
+      // ---------------------------------------------------------------
+      const FACE_TIMEOUT_MS = 8000;
+      // Closest face only: about 14% of the picture width = within about 1 m of a tablet camera.
+      // People waiting 1.5-2 m behind are smaller and are ignored.
+      const FACE_MIN_SHARE = 0.14;
+      const FACE_CROWD_RATIO = 0.8;   // a second face this close in size = two people at the front
+      let faceCfg = { enabled: false, threshold: 0.45, requireEnrollment: false, blink: false };
+      try { faceCfg = Object.assign(faceCfg, JSON.parse(store('att.faceCfg') || '{}')); } catch (e) { /* defaults */ }
+      let faceData = {};
+      try { faceData = JSON.parse(store('att.faces') || '{}') || {}; } catch (e) { faceData = {}; }
+
+      function preloadFaceModel() {
+        if (typeof FaceKit === 'undefined') return Promise.reject(new Error('face.js missing'));
+        return FaceKit.load().catch(function () { /* reported when a check runs */ });
+      }
+
+      function withTimeout(promise, ms) {
+        return Promise.race([promise, new Promise(function (_, reject) { setTimeout(function () { reject(new Error('timeout')); }, ms); })]);
+      }
+
+      function showFacePrompt(name, message) {
+        clearTimeout(hideTimer);
+        el.result.hidden = false;
+        el.result.className = 'result face';
+        el.result.replaceChildren(make('div', 'title', 'Face check'), make('div', 'name', name), make('div', 'msg', message));
+      }
+
+      /**
+       * Looks for the badge owner's face in the camera.
+       * @return {Promise<{result: string, distance?: number, reason?: string}>}
+       *   matched | not_enrolled | unavailable (model or camera problem) | failed (not recorded)
+       */
+      async function runFaceCheck(id) {
+        const samples = faceData[id];
+        if (!samples || !samples.length) return { result: 'not_enrolled' };
+        if (typeof FaceKit === 'undefined') return { result: 'unavailable' };
+        const name = employeeNames[id] || ('ID # ' + id);
+        // (an older face.js has no isReady: then just wait for load(), which resolves at once if loaded)
+        if (!(typeof FaceKit.isReady === 'function' && FaceKit.isReady())) {
+          showFacePrompt(name, 'Getting the face check ready...');
+          try { await withTimeout(FaceKit.load(), 20000); } catch (e) { return { result: 'unavailable' }; }
+        }
+        const video = document.querySelector('#reader video');
+        if (!video || video.readyState < 2) return { result: 'unavailable' };
+
+        const startMsg = faceCfg.blink ? 'Look at the camera and blink once.' : 'Look at the camera.';
+        let shownMsg = '';
+        function prompt(msg) { if (msg !== shownMsg) { shownMsg = msg; showFacePrompt(name, msg); } }
+        prompt(startMsg);
+        const deadline = Date.now() + FACE_TIMEOUT_MS;
+        let best = Infinity;
+        let sawFace = false;          // a usable (close, single) face was checked
+        let lastIssue = '';           // 'far' | 'crowd' when faces were seen but not usable
+        let eyesClosed = false;
+        let blinked = !faceCfg.blink;
+        while (Date.now() < deadline) {
+          let faces;
+          try { faces = await FaceKit.detect(video); } catch (e) { return { result: 'unavailable' }; }
+          if (faces.length) {
+            // Closest face only: people further back in the line look smaller and are ignored.
+            const frameWidth = video.videoWidth || video.clientWidth || 1;
+            if (faces[0].box.width / frameWidth < FACE_MIN_SHARE) {
+              lastIssue = 'far';
+              prompt('Step closer to the camera.');
+              await new Promise(function (r) { setTimeout(r, 30); });
+              continue;
+            }
+            // One person at a time: if a second face is nearly as big, we can't tell who is in front.
+            if (faces.length > 1 && faces[1].box.width >= faces[0].box.width * FACE_CROWD_RATIO) {
+              lastIssue = 'crowd';
+              prompt('One person at a time, please.');
+              await new Promise(function (r) { setTimeout(r, 30); });
+              continue;
+            }
+            if (shownMsg !== startMsg && shownMsg !== 'Now blink once.') prompt(startMsg);
+            sawFace = true;
+            const d = FaceKit.bestDistance(faces[0].descriptor, samples);
+            if (d < best) best = d;
+            if (faceCfg.blink) {
+              const open = FaceKit.eyeOpenness(faces[0].landmarks);
+              if (open < 0.2) eyesClosed = true;
+              else if (eyesClosed && open > 0.24) blinked = true;
+            }
+            if (d <= faceCfg.threshold && blinked) return { result: 'matched', distance: Math.round(d * 1000) / 1000 };
+            if (d <= faceCfg.threshold && !blinked) prompt('Now blink once.');
+          } else if (Date.now() > deadline - FACE_TIMEOUT_MS + 1200) {
+            prompt('Step closer and look at the camera.');   // no face found: usually too far away
+          }
+          await new Promise(function (r) { setTimeout(r, 30); });   // next camera frame
+        }
+        let reason;
+        if (!sawFace && lastIssue === 'crowd') reason = 'More than one person was in front of the camera. One person at a time, then scan your badge again.';
+        else if (!sawFace && lastIssue === 'far') reason = 'Your face was too far from the camera. Step closer and scan your badge again.';
+        else if (!sawFace) reason = 'No face was seen. Stand close to the camera, look straight at it, and scan your badge again.';
+        else if (best <= faceCfg.threshold && !blinked) reason = 'Please blink when asked, then scan your badge again.';
+        else reason = 'The face doesn\'t match this badge. Scan again, or see a supervisor.';
+        return { result: 'failed', distance: isFinite(best) ? Math.round(best * 1000) / 1000 : null, reason: reason };
+      }
+
+      function queueScan(id, face) {
         const knowList = Object.keys(employeeNames).length > 0;
         if (knowList && !employeeNames[id]) {
           return { result: 'error', message: 'ID # ' + id + ' was not found (checked against the employee list saved on this tablet).' };
@@ -795,7 +976,7 @@
           return { result: 'already_recorded', message: 'Already saved: ' + (employeeNames[id] || 'ID # ' + id) + ' at ' + fmtTime(prev.at) +
             '. It will be recorded when the internet is back.' };
         }
-        q.push({ localId: newLocalId(), id: id, at: at, deviceAt: Date.now() });
+        q.push({ localId: newLocalId(), id: id, at: at, deviceAt: Date.now(), face: face || null });
         try { saveQueue(q); } catch (e) {
           return { result: 'error', message: 'No internet, and this tablet could not save the scan. Please tell a supervisor.' };
         }
@@ -835,7 +1016,7 @@
             const batch = q.slice().sort(function (a, b) { return a.at - b.at; }).slice(0, SYNC_BATCH);
             const res = await callApi({
               action: 'sync',
-              scans: batch.map(function (s) { return { localId: s.localId, id: s.id, at: s.at }; })
+              scans: batch.map(function (s) { return { localId: s.localId, id: s.id, at: s.at, face: s.face || null }; })
             }, null, 120000);
             if (!res || res.result !== 'ok' || !Array.isArray(res.results)) {
               if (res && res.message) problems.push(res.message);
@@ -889,6 +1070,25 @@
             minMinutes = res.minMinutes;
             store('att.minMinutes', String(minMinutes));
           }
+          if (res.face && typeof res.face === 'object') {
+            faceCfg = res.face;
+            store('att.faceCfg', JSON.stringify(faceCfg));
+            if (faceCfg.enabled) {
+              preloadFaceModel();
+              try {
+                const fr = await callApi({ action: 'faces' }, null, 60000);
+                if (fr && fr.result === 'ok' && Array.isArray(fr.faces)) {
+                  const data = {};
+                  fr.faces.forEach(function (f) { data[f.id] = f.descriptors; });
+                  faceData = data;
+                  store('att.faces', JSON.stringify(data));
+                }
+              } catch (e) { /* keep the previous signatures */ }
+            } else {
+              faceData = {};
+              try { localStorage.removeItem(nsKey('att.faces')); } catch (e) { /* ignore */ }  // face check off: don't keep face data
+            }
+          }
           try {
             const emp = await callApi({ action: 'employees' });
             if (emp && emp.result === 'ok' && Array.isArray(emp.employees)) {
@@ -922,7 +1122,23 @@
         document.querySelectorAll('.override-grid .btn').forEach(function (b) { b.disabled = state; });
       }
   
+      /**
+       * Safety net: whatever goes wrong during a scan, the kiosk is never left "busy"
+       * (a busy kiosk ignores every badge). It shows an error and is ready again.
+       */
       async function submitId(raw, overrideAction, fromCamera) {
+        try {
+          await submitIdSteps(raw, overrideAction, fromCamera);
+        } catch (err) {
+          try { console.error('Scan failed', err); } catch (e) { /* ignore */ }
+          setBusy(false);
+          lastCode = { id: '', t: 0 };
+          showResult({ result: 'error', message: 'Something went wrong. Please scan your badge again.' });
+          soundError();
+        }
+      }
+
+      async function submitIdSteps(raw, overrideAction, fromCamera) {
         if (busy) return;
         const id = parseId(raw);
         if (!id) {
@@ -936,19 +1152,34 @@
   
         if (fromCamera) soundRead();
         setBusy(true);
+
+        // QR + face: the badge owner must be the person in front of the camera.
+        let face = { result: 'off' };
+        if (!overrideAction && faceCfg.enabled) {
+          face = await runFaceCheck(id);
+          if (face.result === 'failed' || (face.result === 'not_enrolled' && faceCfg.requireEnrollment)) {
+            setBusy(false);
+            lastCode = { id: '', t: 0 };             // allow an immediate retry
+            showResult({ result: 'error', message: face.result === 'failed' ? face.reason
+              : (employeeNames[id] || 'This employee') + ' has no enrolled face yet. Please see a supervisor.' });
+            soundError();
+            return;
+          }
+        }
+
         showLoading();
         let res;
         if (!overrideAction && navigator.onLine === false) {
-          res = queueScan(id);                       // no network at all: save on the tablet
+          res = queueScan(id, face);                 // no network at all: save on the tablet
         } else {
           try {
-            res = await callApi({ action: 'record', id: id, overrideAction: overrideAction || null });
+            res = await callApi({ action: 'record', id: id, overrideAction: overrideAction || null, face: face });
             lastNetFail = false;
             if (loadQueue().length) flushQueue();    // connection is back: send saved scans too
           } catch (e) {
             if (e.offline && !overrideAction) {
               lastNetFail = true;
-              res = queueScan(id);                   // server unreachable: save on the tablet
+              res = queueScan(id, face);             // server unreachable: save on the tablet
             } else {
               res = { result: 'error', message: e.message || String(e) };
             }
@@ -1056,9 +1287,13 @@
       // No qrbox: the whole camera frame is scanned, so a badge anywhere in view is read.
       // The corner brackets on screen are only a guide. A square stream fits the square viewer.
       const scanConfig = {
-        fps: 10,
+        fps: 15,
         aspectRatio: 1.0
       };
+      // Faster reading: QR codes only, and the browser's built-in barcode reader when
+      // available (Chrome on Android). Other browsers use the library's own reader.
+      const readerConfig = { verbose: false, experimentalFeatures: { useBarCodeDetectorIfSupported: true } };
+      if (typeof Html5QrcodeSupportedFormats !== 'undefined') readerConfig.formatsToSupport = [Html5QrcodeSupportedFormats.QR_CODE];
   
       function onDecoded(text) {
         if (busy || el.dialog.open) return; // ignore scans while settings are open
@@ -1075,7 +1310,7 @@
         el.diag.hidden = true;
         el.placeholder.hidden = false;
         el.placeholder.textContent = 'Starting camera...';
-        if (!scanner) scanner = new Html5Qrcode('reader', { verbose: false });
+        if (!scanner) scanner = new Html5Qrcode('reader', readerConfig);
         // Insist on the chosen camera (front by default); some tablets ignore a plain preference.
         const target = source || { facingMode: { exact: cfg.facing } };
         try {
@@ -1285,6 +1520,7 @@
           navigator.serviceWorker.register('sw.js').catch(function () { /* offline copy unavailable */ });
         }
         updateNetChip();
+        if (faceCfg.enabled) preloadFaceModel();                     // ready before the first scan (also offline)
         window.addEventListener('online', function () { lastNetFail = false; refreshFromServer(false); });
         window.addEventListener('offline', updateNetChip);
         setInterval(flushQueue, 30 * 1000);                          // send saved scans every 30 s
@@ -1294,6 +1530,129 @@
           return;
         }
         refreshFromServer(true);
+      })();
+    </script>
+
+    <script>
+      // ---------------------------------------------------------------
+      // View Log window: one day's records, one row per shift (admins only).
+      // Needs the internet; the admin passcode is asked each time and never saved.
+      // ---------------------------------------------------------------
+      (function () {
+        'use strict';
+        const IDLE_CLOSE_MS = 2 * 60 * 1000;
+        const $ = function (id) { return document.getElementById(id); };
+        const dlg = $('logDialog');
+        const form = $('logForm');
+        const dateInput = $('logDate');
+        const keyInput = $('logKey');
+        const showBtn = $('logShow');
+        const msg = $('logMsg');
+        const wrap = $('logWrap');
+        const body = $('logBody');
+        let idleTimer = null;
+        let adminKey = '';   // kept only while the window is open
+
+        function zone() {
+          try { return (typeof clockZone !== 'undefined' && clockZone) || 'Asia/Manila'; } catch (e) { return 'Asia/Manila'; }
+        }
+        function todayText() {
+          try {
+            return new Intl.DateTimeFormat('en-CA', { timeZone: zone(), year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+          } catch (e) {
+            return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+          }
+        }
+        function dayLabel(text) {
+          const p = text.split('-').map(Number);
+          return new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })
+            .format(new Date(Date.UTC(p[0], p[1] - 1, p[2])));
+        }
+        function say(text, kind) { msg.textContent = text; msg.className = 'status-line' + (kind ? ' ' + kind : ''); }
+        function cell(text) {
+          const td = document.createElement('td');
+          td.textContent = text || '—';
+          if (!text) td.className = 'none';
+          return td;
+        }
+        function clearTable() { body.replaceChildren(); wrap.hidden = true; }
+
+        function resetIdle() {
+          clearTimeout(idleTimer);
+          if (dlg.open) idleTimer = setTimeout(close, IDLE_CLOSE_MS);
+        }
+        function open() {
+          adminKey = '';
+          keyInput.value = '';
+          keyInput.disabled = false;
+          dateInput.value = todayText();
+          dateInput.max = todayText();
+          clearTable();
+          say('Enter the admin passcode, then tap Show log.');
+          if (dlg.showModal) dlg.showModal(); else dlg.setAttribute('open', '');
+          resetIdle();
+          setTimeout(function () { try { keyInput.focus(); } catch (e) { /* ignore */ } }, 50);
+        }
+        function close() {
+          clearTimeout(idleTimer);
+          adminKey = '';
+          keyInput.value = '';
+          clearTable();
+          if (dlg.open) { if (dlg.close) dlg.close(); else dlg.removeAttribute('open'); }
+        }
+
+        async function load() {
+          const day = dateInput.value;
+          if (!day) { say('Choose a day first.', 'bad'); return; }
+          const key = adminKey || keyInput.value.trim();
+          if (!key) { say('Enter the admin passcode.', 'bad'); keyInput.focus(); return; }
+          if (typeof callApi !== 'function') { say('Reload the page, then try again.', 'bad'); return; }
+          showBtn.disabled = true;
+          say('Loading...');
+          try {
+            const res = await callApi({ action: 'dayLog', date: day, adminKey: key });
+            if (res && res.result === 'ok') {
+              adminKey = key;              // no need to type it again while the window is open
+              keyInput.value = '';
+              keyInput.placeholder = 'Passcode accepted';
+              keyInput.disabled = true;
+              const rows = res.rows || [];
+              body.replaceChildren.apply(body, rows.map(function (r) {
+                const tr = document.createElement('tr');
+                [r.name, r.id, r.shift, r.shiftIn, r.breakOut, r.returnIn, r.shiftOut].forEach(function (v) { tr.appendChild(cell(v)); });
+                return tr;
+              }));
+              wrap.hidden = !rows.length;
+              say(rows.length
+                ? rows.length + (rows.length === 1 ? ' record' : ' records') + ' for ' + dayLabel(res.date) + '.'
+                : 'No records for ' + dayLabel(res.date) + '.', 'ok');
+            } else {
+              clearTable();
+              if (res && res.needKey) {
+                adminKey = '';
+                keyInput.disabled = false;
+                keyInput.placeholder = '';
+                keyInput.value = '';
+              }
+              say((res && res.message) || 'Could not load the log.', 'bad');
+            }
+          } catch (e) {
+            clearTable();
+            say(e && e.offline ? 'View Log needs the internet. Please try again when the tablet is back online.' : ((e && e.message) || 'Could not load the log.'), 'bad');
+          } finally {
+            showBtn.disabled = false;
+            resetIdle();
+          }
+        }
+
+        $('logOpenBtn').addEventListener('click', open);
+        $('logClose').addEventListener('click', close);
+        form.addEventListener('submit', function (ev) { ev.preventDefault(); load(); });
+        dateInput.addEventListener('change', function () { if (adminKey && dateInput.value) load(); });
+        dlg.addEventListener('close', function () { clearTimeout(idleTimer); adminKey = ''; keyInput.value = ''; clearTable(); });
+        ['pointerdown', 'keydown', 'scroll'].forEach(function (evt) {
+          dlg.addEventListener(evt, resetIdle, { passive: true, capture: true });
+        });
       })();
     </script>
   </body>
